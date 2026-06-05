@@ -69,7 +69,7 @@ Retell AI
 ┌─────────────────────────────────────────────┐
 │ [2] PROCESSOR function (sync handler, ≤15 min)│
 │  a. parse JSON                               │
-│  b. idempotency: COQL on Call_ID             │ ──► exists → log, stop (no 2nd write)
+│  b. idempotency: COQL on Name (= call_id)    │ ──► exists → log, stop (no 2nd write)
 │  c. source adapter   → IntakeRecord          │
 │  d. destination adapter → Zoho write         │ ──► unique-constraint = race backstop
 │  e. on failure → dead-letter (File Store)    │
@@ -140,12 +140,16 @@ in the flow changes.
 The file-based `/tmp/processed_calls.json` store is removed. Zoho becomes the single
 source of truth.
 
+> **Identity field:** Zoho's record-identity field API name is always `Name`. We use
+> **`call_id` as the `Name` value** (it is the dedup key and the field enforced unique on
+> the module). The caller's actual name maps to the custom **`Caller_Name`** field.
+
 - **`is_duplicate(call_id)`** → `POST /crm/v3/coql` with
-  `SELECT id FROM Intake_Calls WHERE Call_ID = '{call_id}' LIMIT 1`.
+  `SELECT id FROM Intake_Calls WHERE Name = '{call_id}' LIMIT 1`.
   Non-empty → already processed → log + stop.
 - **`mark_processed(call_id)`** → **no-op.** The Zoho write *is* the mark; the next
   COQL finds the written record. No separate store to drift out of sync.
-- **Race backstop:** `Call_ID` is a **unique field** in the module. COQL has slight
+- **Race backstop:** `Name` is a **unique field** in the module. COQL has slight
   indexing latency, so a tight-race duplicate could pass the read; the unique
   constraint then rejects the second write with `DUPLICATE_DATA`, which we **catch and
   treat as success ("already processed")**, not as a failure. COQL = cheap fast path;

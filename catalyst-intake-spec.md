@@ -257,20 +257,24 @@ async def get_access_token() -> str:
 
 ### Field mapping (IntakeRecord → Zoho API payload)
 
-| IntakeRecord field     | Zoho field API name   | Zoho field type      |
-|------------------------|-----------------------|----------------------|
-| `name`                 | `Name`                | Single line          |
-| `email`                | `Email`               | Email                |
-| `date_of_birth`        | `Date_of_Birth`       | Single line*         |
-| `phone`                | `Phone`               | Phone                |
-| `call_id`              | `Call_ID`             | Single line (unique) |
-| `call_timestamp`       | `Call_Timestamp`      | Date/Time            |
-| `duration_seconds`     | `Duration_Seconds`    | Integer              |
-| `call_successful`      | `Call_Successful`     | Checkbox             |
-| `disconnection_reason` | `Disconnection_Reason`| Single line          |
-| `call_summary`         | `Call_Summary`        | Multi-line           |
-| `status`               | `Status`              | Picklist             |
-| `reviewer`             | `Reviewer`            | Lookup (Users)       |
+> Zoho fields have both a **Label** (display name, editable) and an **API name** (used
+> in payloads/COQL, stable). The mapper writes **API names**. The record-identity field's
+> API name is always `Name`; here its label is **"Call Id"** and it holds `call_id`.
+
+| IntakeRecord field     | Zoho label        | Zoho field API name   | Zoho field type      |
+|------------------------|-------------------|-----------------------|----------------------|
+| `call_id`              | Call Id           | `Name`                | Single line (unique) |
+| `name`                 | Caller Name       | `Caller_Name`         | Single line          |
+| `email`                | Email             | `Email`               | Email                |
+| `date_of_birth`        | Date of Birth     | `Date_of_Birth`       | Single line*         |
+| `phone`                | Phone             | `Phone`               | Phone                |
+| `call_timestamp`       | Call Timestamp    | `Call_Timestamp`      | Date/Time            |
+| `duration_seconds`     | Duration Seconds  | `Duration_Seconds`    | Integer              |
+| `call_successful`      | Call Successful   | `Call_Successful`     | Checkbox             |
+| `disconnection_reason` | Disconnection Reason | `Disconnection_Reason`| Single line       |
+| `call_summary`         | Call Summary      | `Call_Summary`        | Multi-line           |
+| `status`               | Status            | `Status`              | Picklist             |
+| `reviewer`             | Reviewer          | `Reviewer`            | Lookup (Users)       |
 
 *Store DOB as string ("October 13, 1951") for Phase 0 — no date parsing needed yet.
 
