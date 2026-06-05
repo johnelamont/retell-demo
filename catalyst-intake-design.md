@@ -1,0 +1,238 @@
+# Catalyst Intake — Revised Design Note (Phase 0)
+
+> Supersedes specific sections of `catalyst-intake-spec.md` where noted. The spec
+> was written against a generic FastAPI deployment model; this note adapts it to the
+> realities of the **Zoho Catalyst** serverless platform (no persistent local disk,
+> no reliable post-response background work) and to the **HILT, regulated-data**
+> nature of the workload. Read this note *together with* the spec — anything not
+> contradicted here still stands.
+
+**Status:** Design — approved direction, pre-build. No code written yet.
+**Date:** 2026-06-05
+
+---
+
+## 0. Governance classification (documented per R7)
+
+| Item | Determination |
+|------|---------------|
+| **Stakes** | **HIGH-STAKES.** Intake data affects a person's health/care pathway and contains PHI (name, DOB, phone, email, call summary). Defaults to high-stakes under R7; confirmed, not ambiguous. |
+| **Human-in-the-loop (R1)** | **All downstream action is HILT.** Nothing this function writes triggers any automated send/publish/update. Records land in Zoho for staff review. No auto-acts anywhere. |
+| **Reviewer logging (R2)** | `Reviewer` field reserved in the module; populated by staff in Zoho at review time, not at intake. Audit of who/when/what is a Zoho-side concern (Phase 1 to formalize). |
+| **Failure behavior (R8)** | Explicitly designed below — never silently proceeds, never silently fails. Malformed/missing-field → `Needs Review` (human queue). Unwritable → dead-letter. |
+| **BAA chain (R6)** | **Intact** (confirmed by client). Retell, Zoho, and any AI API vendor covered for this use case before real PHI flows. |
+| **AI disclosure (R9)** | **In place** (confirmed) at the Retell voice touchpoint. |
+| **Phase 0 data** | **Synthetic only.** No real PHI in build/test, per spec scope boundary. |
+
+---
+
+## 1. Why the spec's runtime model changes on Catalyst
+
+Two spec assumptions don't hold on Catalyst serverless:
+
+1. **No durable local disk.** Catalyst functions have no documented writable `/tmp`.
+   Even where serverless `/tmp` exists, it is ephemeral and per-instance — useless as
+   a shared idempotency or dead-letter store. → **Replace file-based stores.**
+2. **No reliable post-response background work.** The spec's "return 200, then run
+   `process_webhook` as a FastAPI `BackgroundTask`" is unsafe on serverless: the
+   execution environment is frozen/reclaimed once the response returns, so the
+   background task may never complete → silent call loss under load. → **Replace
+   with a Catalyst-native async hop (Job Pool).**
+
+Both are solved by the same architectural change: **split into two functions with a
+Catalyst Job Pool between them.**
+
+---
+
+## 2. Revised architecture — two functions + Job Pool
+
+```
+Retell AI
+   │  POST /webhook  (call_analyzed)
+   ▼
+┌─────────────────────────────┐
+│ [1] INGEST function (sync)  │   fast path — must finish well under Retell's 10s timeout
+│  a. validate x-retell-sig   │ ──► invalid → 401, nothing enqueued   (R: real gate, pre-async)
+│  b. filter event type       │ ──► not call_analyzed → 200, drop
+│  c. submit job (raw payload)│
+│  d. return 200              │
+└──────────────┬──────────────┘
+               │ enqueue raw body bytes
+               ▼
+      ┌───────────────────┐
+      │  Catalyst Job Pool │   managed queue · configurable concurrency · Task Engine
+      │  (Functions type)  │   backpressure under burst · ~parallel, not strict FIFO
+      └─────────┬─────────┘
+                │ dispatch (up to N concurrent)
+                ▼
+┌─────────────────────────────────────────────┐
+│ [2] PROCESSOR function (async, ≤15 min)      │
+│  a. parse JSON                               │
+│  b. idempotency: COQL on Call_ID             │ ──► exists → log, stop (no 2nd write)
+│  c. source adapter   → IntakeRecord          │
+│  d. destination adapter → Zoho write         │ ──► unique-constraint = race backstop
+│  e. on failure → dead-letter (File Store)    │
+└─────────────────────────────────────────────┘
+               │
+               ▼
+        Zoho CRM — Intake_Calls module  (HILT review by staff)
+```
+
+### Why this shape
+- **Burst safety / no 10s timeout:** Ingest does almost nothing, so a 100-call spike
+  can't stall the acknowledgment path.
+- **Backpressure against Zoho limits:** Job Pool concurrency (e.g. 5–10) drains a
+  burst smoothly instead of hammering Zoho with simultaneous writes and eating 429s.
+  **This, not idempotency, is the real burst bottleneck — and the queue is the fix.**
+- **No silent loss:** processing survives instance freeze because it runs as a queued
+  job, not post-response in-process work.
+- **FIFO:** not required. Records are independent; order doesn't affect correctness.
+  The pool is parallel-managed. We take natural ordering if we get it; we don't enforce it.
+
+---
+
+## 3. Signature validation placement (resolves spec §"Entry point" wrinkle)
+
+Validation moves to **Ingest, synchronously, before enqueue.** Invalid signature →
+`HTTPException(401)` returned to Retell; nothing is queued. This makes the 401 a real
+outcome (the spec's flow returned 200 before validating, so its 401 could never reach
+the caller). HMAC-SHA256 over **raw body bytes** is unchanged from spec §Webhook
+validation — only its *position* in the flow changes.
+
+---
+
+## 4. Idempotency — COQL + unique constraint (supersedes spec `src/idempotency.py`)
+
+The file-based `/tmp/processed_calls.json` store is removed. Zoho becomes the single
+source of truth.
+
+- **`is_duplicate(call_id)`** → `POST /crm/v3/coql` with
+  `SELECT id FROM Intake_Calls WHERE Call_ID = '{call_id}' LIMIT 1`.
+  Non-empty → already processed → log + stop.
+- **`mark_processed(call_id)`** → **no-op.** The Zoho write *is* the mark; the next
+  COQL finds the written record. No separate store to drift out of sync.
+- **Race backstop:** `Call_ID` is a **unique field** in the module. COQL has slight
+  indexing latency, so a tight-race duplicate could pass the read; the unique
+  constraint then rejects the second write with `DUPLICATE_DATA`, which we **catch and
+  treat as success ("already processed")**, not as a failure. COQL = cheap fast path;
+  unique constraint = real guarantee.
+
+Interface (`is_duplicate` / `mark_processed`) is preserved for callers, as the spec intended.
+
+---
+
+## 5. Dead-letter — Catalyst File Store (supersedes spec `/tmp/...jsonl`)
+
+`/tmp/failed_intake_records.jsonl` is removed. Dead-letter writes go to **Catalyst
+File Store** (durable object storage), one JSON object per failed record
+(`{record, error, timestamp}`).
+
+Rationale: the spec's promise is "no call data silently lost **even if Zoho is
+unavailable**." A Zoho-based dead-letter (Data Store table) would be down exactly when
+Zoho is down. File Store is independent of CRM availability, so it holds even in the
+Zoho-outage case the dead-letter exists to cover.
+
+> Decision locked: **File Store** over Data-Store-table or logs-only.
+
+---
+
+## 6. Error handling (revised table)
+
+| Failure point | Behavior |
+|---------------|----------|
+| Invalid signature | **Ingest:** 401, log warning, nothing enqueued |
+| Wrong event type | **Ingest:** 200, log debug `ignored event`, drop |
+| Duplicate call_id (COQL hit) | **Processor:** log info `duplicate, skipping`, stop |
+| Duplicate call_id (race → `DUPLICATE_DATA`) | **Processor:** treat as success, log info, stop |
+| Missing required field | Write record with nulls, `Status → "Needs Review"` (HILT queue), log error w/ call_id |
+| Zoho write failure | Log w/ payload, retry once after 2s, then dead-letter → File Store |
+| Token refresh failure | Log, dead-letter → File Store (Phase 1: alerting hook) |
+| Job/processor crash | Job Pool retry semantics (configure); unrecoverable → dead-letter |
+
+---
+
+## 7. What stays unchanged from the spec
+
+- `IntakeRecord` model and `derive_status()` logic.
+- Source/destination adapter interfaces and config-flag routing
+  (`SOURCE` / `DESTINATION`, stub variants).
+- Zoho field mapping table and OAuth token-cache approach.
+- `structlog` structured logging (carry `call_id`/`event`/`source`/`destination`).
+- Phase 0 scope boundary and Phase 1 hooks (transcript reserved, no Transferred/
+  Voicemail routing, no reviewer population, etc.).
+- Acceptance criteria — with two adjustments below.
+
+### Acceptance-criteria deltas
+- "record written to dead-letter file" → **record written to File Store dead-letter**.
+- Idempotency criterion now satisfied via COQL + unique constraint rather than a file.
+- Add: **burst test** — submit N `call_analyzed` events rapidly → all 200 immediately,
+  all drain through the pool, exactly-once per call_id, no Zoho 429-driven loss.
+
+---
+
+## 8. Decisions
+
+1. **Async hop: Job Pool (Functions type).** ✅ Decided. Chosen over Event Function for
+   the explicit concurrency knob — the lever that rate-limits Zoho writes under burst.
+2. **Job Pool concurrency value:** ⏳ *Open — blocking input needed.* Requires this
+   org's Zoho CRM API rate/credit limits to set sensibly. Placeholder until then:
+   start conservative (≈5 concurrent), tune against observed 429s.
+3. **Project layout / packaging:** ✅ Decided. **All-native Catalyst, no AppSail/
+   container.**
+   - **Ingest = AdvancedIO function** — handles the raw HTTP request/response, so it
+     can read raw body bytes for HMAC validation and return a real 401, then submit
+     the Processor job.
+   - **Processor = Job Function**, executed via the Functions-type **Job Pool**.
+   - Packaging follows the **Catalyst CLI project structure** (per-function dirs under
+     `functions/`, `catalyst.json` at root) — *not* a standalone Node/Python app
+     deployed as a container. See §9.
+
+---
+
+## 9. Project structure (supersedes spec §"Project structure")
+
+All-native Catalyst CLI layout. Two functions, each self-packaged. The spec's
+`main.py + src/` FastAPI tree is replaced; the *modules* it described still exist, but
+they relocate by which function needs them.
+
+```
+catalyst-intake/
+├── catalyst.json                     # project + function/job-pool config
+├── .catalystrc
+├── functions/
+│   ├── ingest/                       # AdvancedIO function — the fast HTTP gate
+│   │   ├── catalyst-config.json      # type: advancedio
+│   │   ├── main.py                   # handler: validate sig → filter event → submit job → 200/401
+│   │   ├── webhook_retell.py         # HMAC-SHA256 over raw body bytes (spec §Webhook validation)
+│   │   └── requirements.txt          # minimal: catalyst SDK only (no Zoho/httpx here)
+│   └── processor/                    # Job Function — the async worker (≤15 min)
+│       ├── catalyst-config.json      # type: job (Functions-type Job Pool target)
+│       ├── main.py                   # job entry: parse → idempotency → normalize → write → dead-letter
+│       ├── sources/                  # __init__ router + retell.py + stub.py  (normalize → IntakeRecord)
+│       ├── destinations/             # __init__ router + zoho.py + stub.py    (async write)
+│       ├── models.py                 # IntakeRecord + derive_status()
+│       ├── mapper.py                 # IntakeRecord → Zoho payload
+│       ├── idempotency.py            # COQL is_duplicate() + no-op mark_processed()
+│       ├── deadletter.py             # File Store writer (replaces /tmp jsonl)
+│       └── requirements.txt          # httpx, pydantic, structlog, catalyst SDK
+├── test/
+│   ├── fixtures/call_analyzed.json   # synthetic-only payload (unchanged from spec)
+│   └── test_pipeline.py
+└── .env.example                      # config keys per spec §Config (set via Catalyst env, not .env at runtime)
+```
+
+**Split rationale:** Ingest stays deliberately thin — it only needs the webhook secret
+and HMAC, so it carries no Zoho/adapter code and almost no dependencies. The entire
+adapter/idempotency/dead-letter surface lives in Processor. This minimizes the
+cross-function code-sharing problem (Catalyst packages each function independently):
+there is essentially nothing to share between the two beyond config values, which come
+from Catalyst environment variables.
+
+> Note: config moves from a runtime `.env` file (spec §Config) to **Catalyst
+> environment variables**; `.env.example` is kept only as the documented key list.
+> `pydantic-settings` still reads them as env vars.
+
+---
+
+*Platform facts verified against Catalyst docs: Job Pool / Job Scheduling, Event
+Functions, File Store, Serverless FAQ (no documented writable `/tmp`).*
