@@ -1,4 +1,4 @@
-zcatalyst-sdk-python
+zcatalyst-sdk==1.4.0
 structlog
 requests
 pydantic

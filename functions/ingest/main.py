@@ -9,12 +9,17 @@ Flow (design note §2, §2a):
 Intentionally thin: it carries no Zoho/adapter code. Anything heavy lives in the
 Processor. If the enqueue itself fails we return 500 so Retell retries — we never
 silently drop a call.
+
+Advanced I/O handler signature and SDK usage verified against the real zcatalyst-sdk
+1.4.0 (Flask request -> response; zcatalyst_sdk.initialize() with no args;
+app.job_scheduling().JOB.submit_job(job_meta)).
 """
 import json
 import os
 
 import structlog
-import zcatalyst_sdk as catalyst
+import zcatalyst_sdk
+from flask import Request, make_response
 
 from webhook_retell import verify_signature
 
@@ -22,45 +27,50 @@ log = structlog.get_logger()
 
 RETELL_WEBHOOK_SECRET = os.environ.get("RETELL_WEBHOOK_SECRET", "")
 JOB_POOL_NAME = os.environ.get("JOB_POOL_NAME", "intake-processor")
-PROCESSOR_FUNCTION = os.environ.get("PROCESSOR_FUNCTION", "processor")
+PROCESSOR_TARGET = os.environ.get("PROCESSOR_TARGET", "processor")  # function name/id
 
 
-def handler(request, response):
+def handler(request: Request):
     raw_body = request.get_data()  # bytes — used for signature, not parsed first
     signature = request.headers.get("x-retell-signature", "")
 
     # 1. Signature gate — synchronous, before any enqueue.
     if not verify_signature(raw_body, signature, RETELL_WEBHOOK_SECRET):
         log.warning("invalid_signature")
-        return response.send(401, "invalid signature")
+        return make_response("invalid signature", 401)
 
     # 2. Parse + filter.
     try:
         payload = json.loads(raw_body)
     except (ValueError, TypeError):
         log.warning("unparseable_body")
-        return response.send(400, "bad request")
+        return make_response("bad request", 400)
 
     event = payload.get("event")
     if event != "call_analyzed":
-        log.debug("ignored_event", event=event)
-        return response.send(200, "ignored")
+        log.info("ignored_event", event_type=event)
+        return make_response("ignored", 200)
 
     call = payload.get("call") or {}
     call_id = call.get("call_id") or payload.get("call_id") or "unknown"
 
-    # 3. Enqueue to the Job Pool. params is the only channel; keep it a string blob.
+    # 3. Enqueue to the Job Pool. params is string-only; ship the raw body as a blob.
+    #    NOTE: job_meta keys verified against the SDK TypedDict (ICatalystFunctionJob).
+    #    If Catalyst rejects jobpool_name/target_name, switch to the numeric jobpool_id /
+    #    target_id (available after first deploy) — see SCAFFOLD.md.
     try:
-        app = catalyst.initialize(request)
-        job_pool = app.job_scheduling().job_pool(JOB_POOL_NAME)
-        job_pool.submit_job({
+        app = zcatalyst_sdk.initialize()
+        job_meta = {
             "job_name": f"intake-{call_id}",
-            "target_function": PROCESSOR_FUNCTION,
+            "jobpool_name": JOB_POOL_NAME,
+            "target_type": "Function",
+            "target_name": PROCESSOR_TARGET,
             "params": {"payload": raw_body.decode("utf-8")},
-        })
+        }
+        app.job_scheduling().JOB.submit_job(job_meta)
     except Exception as exc:  # do not silently drop — let Retell retry
         log.error("enqueue_failed", call_id=call_id, error=str(exc))
-        return response.send(500, "enqueue failed")
+        return make_response("enqueue failed", 500)
 
-    log.info("enqueued", call_id=call_id, event=event, job_pool=JOB_POOL_NAME)
-    return response.send(200, "OK")
+    log.info("enqueued", call_id=call_id, event_type=event, job_pool=JOB_POOL_NAME)
+    return make_response("OK", 200)

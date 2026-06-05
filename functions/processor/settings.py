@@ -17,5 +17,8 @@ ZOHO_BASE_URL = os.environ.get("ZOHO_BASE_URL", "https://www.zohoapis.com")
 ZOHO_ACCOUNTS_URL = os.environ.get("ZOHO_ACCOUNTS_URL", "https://accounts.zoho.com")
 ZOHO_MODULE = os.environ.get("ZOHO_MODULE", "Intake_Calls")
 
+# Dead-letter — numeric Catalyst File Store folder id (empty -> log fallback)
+FILESTORE_FOLDER_ID = os.environ.get("FILESTORE_FOLDER_ID", "")
+
 # Runtime
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")

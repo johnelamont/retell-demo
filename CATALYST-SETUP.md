@@ -1,5 +1,15 @@
 # Catalyst Intake Middleware — Project Setup Runbook
 
+> ⚠️ **Superseded in places.** This runbook was written before the SDK was verified. The
+> following were **wrong** and are corrected in `catalyst-intake-design.md` §2a and
+> `SCAFFOLD.md` (verified against `zcatalyst-sdk==1.4.0` + a working reference app):
+> - Handler signatures: real is Ingest `def handler(request)` (Flask) and Processor
+>   `def handler(job_request, context)` — **not** `handler(request, response)` / `handler(event)`.
+> - SDK context: `zcatalyst_sdk.initialize()` (no args).
+> - Job submit: `app.job_scheduling().JOB.submit_job(job_meta)` — not `.job_pool(name)`.
+> - Package: `zcatalyst-sdk` — not `zcatalyst-sdk-python`. Runtime: `python_3_12`, not 3.9.
+> The conceptual steps (Job Pool, env vars, deploy-to-dev) below still hold.
+
 > Companion to `catalyst-intake-spec.md` and `catalyst-intake-design.md`.
 > This is the scaffolding sequence: CLI setup → console configuration → local
 > serve/test. Read it once before touching the keyboard. Order matters.

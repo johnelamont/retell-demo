@@ -92,43 +92,51 @@ Retell AI
 
 ---
 
-## 2a. Implementation stack (reconciled with `CATALYST-SETUP.md`)
+## 2a. Implementation stack (verified against the real SDK)
 
-The runbook pins the runtime, which supersedes the spec's FastAPI/async stack:
+> **Correction:** `CATALYST-SETUP.md`'s handler signatures and SDK calls were inaccurate
+> (the very "signatures differ, fails silently on deploy" trap it warned about). The
+> values below are verified against the **CLI-generated boilerplate**, the **real
+> `zcatalyst-sdk==1.4.0`** package, and a **working reference app** (`zoho-file-import-app`).
 
-- **Runtime:** **Python 3.9**, both functions.
-- **No FastAPI / uvicorn / httpx.** Native Catalyst handlers:
-  - Ingest (Advanced I/O) = Flask-compatible `def handler(request, response)`.
-  - Processor (Job) = **synchronous** `def handler(event)` — no request/response,
-    no async. Raising an exception signals failure to the pool's retry machinery.
-- **`requests`, not `httpx`.** Zoho calls are synchronous `requests` inside the Job
-  Function. Async buys nothing in a single-job worker; concurrency comes from the
-  **pool**, not the code. The spec/design's `async def write` becomes `def write`.
-- **`pydantic` kept.** ✅ Decided. `IntakeRecord` stays a pydantic model (add `pydantic`
-  to the processor's `requirements.txt`) — the validation + `derive_status` clarity is
-  worth one dependency.
+Supersedes the spec's FastAPI/async stack:
+
+- **Runtime:** **`python_3_12`** (the stack `catalyst init` generated), both functions.
+- **No FastAPI / uvicorn / httpx.** Native Catalyst handlers (real signatures):
+  - **Ingest (Advanced I/O):** `def handler(request)` — Flask `Request`; returns a Flask
+    response via `make_response(body, status)`. SDK context: `zcatalyst_sdk.initialize()`
+    (**no args**).
+  - **Processor (Job):** `def handler(job_request, context)` — **synchronous**. Read params
+    via `job_request.get_job_param('payload')`; conclude with `context.close_with_success()`
+    or `context.close_with_failure()` (failure triggers the pool's retry).
+- **`requests`, not `httpx`.** Zoho calls are synchronous `requests` in the Job Function.
+  Concurrency comes from the **pool**, not the code. `async def write` becomes `def write`.
+- **`pydantic` kept.** ✅ `IntakeRecord` stays a pydantic model.
+- **Job submission (Ingest → pool):** `app.job_scheduling().JOB.submit_job(job_meta)`
+  where `job_meta = {job_name, jobpool_name, target_type: "Function", target_name, params}`
+  and `params` is **string key-values only** (`{"payload": raw_body.decode()}`).
+  ⚠️ *The exact `job_meta` identifiers (`jobpool_name`/`target_name` vs numeric
+  `jobpool_id`/`target_id`) are unverified — no working `submit_job` example exists in the
+  reference app. Confirm on first dev deploy; see SCAFFOLD.md.*
+- **File Store (dead-letter):** `app.filestore().folder(<numeric folder id>).upload_file(
+  name=..., file=<file-like>)`. Folder id via `FILESTORE_FOLDER_ID`.
 - **Per-function dependencies (independently zipped):**
-  - `ingest/requirements.txt`: `zcatalyst-sdk-python`, `structlog`
-  - `processor/requirements.txt`: `zcatalyst-sdk-python`, `structlog`, `requests`, `pydantic`
+  - `ingest/requirements.txt`: `zcatalyst-sdk==1.4.0`, `structlog`
+  - `processor/requirements.txt`: `zcatalyst-sdk==1.4.0`, `structlog`, `requests`, `pydantic`
 - **Config = Catalyst env vars, set per function in console** (no runtime `.env`):
-  - **Ingest:** `RETELL_WEBHOOK_SECRET`, `JOB_POOL_NAME` (= `intake-processor`)
-  - **Processor:** `SOURCE` *(add — runbook omits it; the source router needs it)*,
-    `DESTINATION`, `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN`,
-    `ZOHO_BASE_URL`, `LOG_LEVEL`
-- **Ingest→Processor data channel:** Job Pool `params` is **string key-values only**.
-  Ingest decodes the (already sig-validated) raw body and `json.dumps` it into
-  `params['payload']`; Processor `json.loads(event['params']['payload'])`. Bytes never
-  cross the boundary.
-- **SDK context:** `catalyst.initialize(request)` in Ingest, `catalyst.initialize(event)`
-  in Processor.
+  - **Ingest:** `RETELL_WEBHOOK_SECRET`, `JOB_POOL_NAME` (= `intake-processor`), `PROCESSOR_TARGET`
+  - **Processor:** `SOURCE`, `DESTINATION`, `ZOHO_*`, `ZOHO_MODULE`, `FILESTORE_FOLDER_ID`, `LOG_LEVEL`
+- **structlog note:** never pass `event=` as a log kwarg — it's structlog's reserved
+  message key. Use `event_type=` (caught as a real bug during the rewrite).
 
 ---
 
 ## 3. Signature validation placement (resolves spec §"Entry point" wrinkle)
 
 Validation moves to **Ingest, synchronously, before enqueue.** Invalid signature →
-`response.send(401, ...)` returned to Retell (native Advanced I/O, not FastAPI
-`HTTPException`); nothing is queued. This makes the 401 a real outcome (the spec's flow
+`make_response("invalid signature", 401)` returned to Retell (native Advanced I/O Flask
+response, not FastAPI `HTTPException`); nothing is queued. This makes the 401 a real
+outcome (the spec's flow
 returned 200 before validating, so its 401 could never reach the caller). HMAC-SHA256
 over **raw body bytes** is unchanged from spec §Webhook validation — only its *position*
 in the flow changes.
@@ -195,7 +203,8 @@ Zoho-outage case the dead-letter exists to cover.
 - Source/destination adapter interfaces and config-flag routing
   (`SOURCE` / `DESTINATION`, stub variants).
 - Zoho field mapping table and OAuth token-cache approach.
-- `structlog` structured logging (carry `call_id`/`event`/`source`/`destination`).
+- `structlog` structured logging (carry `call_id`/`event_type`/`source`/`destination`;
+  `event_type`, not `event` — `event` is structlog's reserved message key).
 - Phase 0 scope boundary and Phase 1 hooks (transcript reserved, no Transferred/
   Voicemail routing, no reviewer population, etc.).
 - Acceptance criteria — with two adjustments below.
@@ -209,15 +218,16 @@ Zoho-outage case the dead-letter exists to cover.
   **locally**" is **not satisfiable as written** — `catalyst serve` runs Advanced I/O
   only, there is no local Job Pool, so the Ingest→Pool→Processor seam can't be exercised
   on a laptop. Replace with:
-  > **#7':** On a **dev Catalyst project** (`voice-intake-dev`), with `SOURCE=stub
+  > **#7':** On the **dev Catalyst project** (`retell-demo`, Development env), with `SOURCE=stub
   > DESTINATION=stub`, the full pipeline runs end-to-end (Ingest → Job Pool → Processor →
   > stub write) with **no external Retell/Zoho calls**.
-  Local scope shrinks to validating each half in isolation: Ingest via `catalyst serve`;
-  Processor via direct `handler(event)` invocation with a synthetic event dict.
+  Local scope shrinks to validating each half in isolation: Ingest via `catalyst serve`
+  (or mocked Flask/SDK unit tests); Processor via direct `handler(job_request, context)`
+  invocation with a fake job_request/context (see `test/test_handlers.py`).
 
 ### Test strategy (decided)
 **Deploy-to-dev, not local end-to-end.** The Ingest→Pool→Processor seam and the
-`params` string contract are validated on the `voice-intake-dev` Catalyst project — the
+`params` string contract are validated on the `retell-demo` Catalyst project — the
 most faithful test, and the only place the seam actually exists. No local pool-faking
 harness (considered, dropped). This is a *dev-loop* choice only; production behavior of
 the seam is unaffected.
@@ -240,44 +250,56 @@ the seam is unaffected.
    - Packaging follows the **Catalyst CLI project structure** (per-function dirs under
      `functions/`, `catalyst.json` at root) — *not* a standalone Node/Python app
      deployed as a container. See §9.
-4. **Implementation stack:** ✅ Decided. Python 3.9, native handlers, **sync
+4. **Implementation stack:** ✅ Decided. `python_3_12`, native handlers, **sync
    `requests`** (no FastAPI/uvicorn/httpx/async), **`pydantic` kept** for `IntakeRecord`.
    See §2a.
-5. **Test strategy:** ✅ Decided. **Deploy-to-dev** (`voice-intake-dev`), no local
-   end-to-end harness. See §7.
+5. **Test strategy:** ✅ Decided. **Deploy-to-dev** (Catalyst project `retell-demo`,
+   Development env), no local end-to-end harness. See §7.
+6. **Project root:** ✅ Decided. The Catalyst project is initialized at the **repo root**
+   (`catalyst.json` `source: functions`); functions live at `functions/ingest` and
+   `functions/processor` directly under root — not nested in a `catalyst-intake/` dir. See §9.
 
 ---
 
 ## 9. Project structure (supersedes spec §"Project structure")
 
-All-native Catalyst CLI layout. Two functions, each self-packaged. The spec's
-`main.py + src/` FastAPI tree is replaced; the *modules* it described still exist, but
-they relocate by which function needs them.
+All-native Catalyst CLI layout, **rooted at the repo root** (that's where `catalyst init`
+ran). Two functions, each self-packaged. The spec's `main.py + src/` FastAPI tree is
+replaced; the *modules* it described still exist, relocated by which function needs them.
+`catalyst.json` / `catalyst-config.json` / `catalyst-inputs.json` are **CLI-generated**.
 
 ```
-catalyst-intake/
-├── catalyst.json                     # project + function/job-pool config
-├── .catalystrc
+retell-demo/                          # repo root = Catalyst project root
+├── catalyst.json                     # CLI-generated: targets [ingest, processor], source: functions
+├── .catalystrc                       # CLI-generated, gitignored (project/env binding)
 ├── functions/
-│   ├── ingest/                       # AdvancedIO function — the fast HTTP gate
-│   │   ├── catalyst-config.json      # type: advancedio
-│   │   ├── main.py                   # handler: validate sig → filter event → submit job → 200/401
-│   │   ├── webhook_retell.py         # HMAC-SHA256 over raw body bytes (spec §Webhook validation)
-│   │   └── requirements.txt          # zcatalyst-sdk-python, structlog  (no Zoho/requests here)
+│   ├── ingest/                       # Advanced I/O — the fast HTTP gate
+│   │   ├── catalyst-config.json      # CLI-generated: stack python_3_12, type advancedio
+│   │   ├── main.py                   # def handler(request): sig → filter → JOB.submit_job → make_response
+│   │   ├── webhook_retell.py         # HMAC-SHA256 over raw body bytes
+│   │   └── requirements.txt          # zcatalyst-sdk==1.4.0, structlog
 │   └── processor/                    # Job Function — the sync worker (≤15 min)
-│       ├── catalyst-config.json      # type: job (Functions-type Job Pool target)
-│       ├── main.py                   # job entry: parse → idempotency → normalize → write → dead-letter
-│       ├── sources/                  # __init__ router + retell.py + stub.py  (normalize → IntakeRecord)
+│       ├── catalyst-config.json      # CLI-generated: stack python_3_12, type job
+│       ├── catalyst-inputs.json      # CLI-generated: local test job params (payload blob)
+│       ├── main.py                   # def handler(job_request, context): parse → idempotency → write → dead-letter
+│       ├── settings.py               # os.environ config
+│       ├── sources/                  # __init__ router + _common + retell.py + stub.py  (normalize → IntakeRecord)
 │       ├── destinations/             # __init__ router + zoho.py + stub.py    (sync write)
 │       ├── models.py                 # IntakeRecord + derive_status()
-│       ├── mapper.py                 # IntakeRecord → Zoho payload
-│       ├── idempotency.py            # COQL is_duplicate() + no-op mark_processed()
-│       ├── deadletter.py             # File Store writer (replaces /tmp jsonl)
-│       └── requirements.txt          # zcatalyst-sdk-python, structlog, requests, pydantic
+│       ├── mapper.py                 # IntakeRecord → Zoho payload (call_id→Name, name→Caller_Name)
+│       ├── idempotency.py            # COQL is_duplicate() on Name + no-op mark_processed()
+│       ├── zoho_auth.py              # OAuth token cache + coql_query() helper
+│       ├── deadletter.py             # File Store writer: filestore().folder(id).upload_file()
+│       └── requirements.txt          # zcatalyst-sdk==1.4.0, structlog, requests, pydantic
 ├── test/
-│   ├── fixtures/call_analyzed.json   # synthetic-only payload (unchanged from spec)
-│   └── test_units.py                 # unit tests (normalize, derive_status, mapper); no local e2e harness — see §7
-└── .env.example                      # documented key list only; values set as Catalyst env vars per function
+│   ├── fixtures/call_analyzed.json   # synthetic-only payload
+│   ├── conftest.py                   # puts functions/processor on sys.path
+│   ├── test_units.py                 # pure-function tests (normalize, derive_status, mapper)
+│   ├── test_handlers.py              # handler tests (mocked Flask/SDK); skipped if flask absent
+│   └── sign_fixture.py               # dev helper: compute x-retell-signature
+├── .env.example                      # documented key list only; values set as Catalyst env vars
+├── SCAFFOLD.md                       # generate manifests + deploy/test on dev
+└── (spec / design note / README / CATALYST-SETUP at root)
 ```
 
 **Split rationale:** Ingest stays deliberately thin — it only needs the webhook secret

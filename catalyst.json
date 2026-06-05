@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "targets": [
+      "ingest",
+      "processor"
+    ],
+    "ignore": [],
+    "source": "functions"
+  }
+}

@@ -35,3 +35,6 @@ failed_intake_records.jsonl
 .idea/
 .DS_Store
 Thumbs.db
+
+# Claude Code local project dir
+.claude/

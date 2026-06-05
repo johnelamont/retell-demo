@@ -1,0 +1,7 @@
+{
+  "intake_test": {
+    "params": {
+      "payload": "{\"event\":\"call_analyzed\",\"call\":{\"call_id\":\"call_synthetic_0001\",\"from_number\":\"+15550000001\",\"start_timestamp\":315532800000,\"duration_ms\":180000,\"disconnection_reason\":\"user_hangup\",\"call_analysis\":{\"call_successful\":true,\"call_summary\":\"Synthetic test call.\",\"custom_analysis_data\":{\"name\":\"Jane Testpatient\",\"email\":\"jane.test@example.com\",\"birthday\":\"January 1, 1980\"}}}}"
+    }
+  }
+}

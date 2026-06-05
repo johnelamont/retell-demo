@@ -1,0 +1,11 @@
+{
+	"deployment": {
+		"name": "processor",
+		"stack": "python_3_12",
+		"type": "job",
+		"env_variables": {}
+	},
+	"execution": {
+		"main": "main.py"
+	}
+}
