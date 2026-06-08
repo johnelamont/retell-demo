@@ -38,3 +38,7 @@ Thumbs.db
 
 # Claude Code local project dir
 .claude/
+
+# Catalyst CLI debug logs (may contain tokens)
+*.log
+catalyst-debug.log
