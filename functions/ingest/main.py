@@ -65,7 +65,9 @@ def handler(request: Request):
     try:
         app = zcatalyst_sdk.initialize()
         job_meta = {
-            "job_name": f"intake-{call_id}",
+            # Catalyst caps job_name at 1-20 chars; it's just a label (the real
+            # call_id travels in params and the logs), so truncate to fit.
+            "job_name": ("intake-" + call_id)[:20],
             "jobpool_name": JOB_POOL_NAME,
             "target_type": "Function",
             "target_name": PROCESSOR_TARGET,

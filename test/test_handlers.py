@@ -116,7 +116,8 @@ def test_ingest_valid_enqueues_wellformed_job_meta():
     with Flask(__name__).app_context():
         assert handler(_request(raw, _sign(raw))).status_code == 200
     meta = sink["meta"]
-    assert meta["job_name"] == "intake-call_synthetic_0001"
+    assert meta["job_name"].startswith("intake-")
+    assert 1 <= len(meta["job_name"]) <= 20      # Catalyst job_name length rule
     assert meta["jobpool_name"] == "intake-processor"
     assert meta["target_type"] == "Function"
     assert json.loads(meta["params"]["payload"])["event"] == "call_analyzed"
