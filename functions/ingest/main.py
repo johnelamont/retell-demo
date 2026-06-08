@@ -33,6 +33,38 @@ RETELL_VERIFY_MAX_AGE_MS = int(os.environ.get("RETELL_VERIFY_MAX_AGE_MS", "30000
 JOB_POOL_NAME = os.environ.get("JOB_POOL_NAME", "intake-processor")
 PROCESSOR_TARGET = os.environ.get("PROCESSOR_TARGET", "processor")  # function name/id
 
+# Catalyst job param values are capped at 5000 chars; stay safely under.
+JOB_PARAM_LIMIT = 4900
+
+
+def _slim_payload(payload: dict) -> dict:
+    """Keep only the fields the processor needs.
+
+    Two reasons: (1) R5 minimum-data — don't push the full transcript / conversation
+    content through the queue when the processor only needs identity + summary; and
+    (2) the raw Retell payload is ~20KB (transcripts, word timings, latency, costs),
+    far over Catalyst's 5000-char job-param limit. Keeps the Retell shape so the
+    processor's source adapter is unchanged.
+    """
+    call = payload.get("call") or {}
+    analysis = call.get("call_analysis") or {}
+    return {
+        "event": payload.get("event"),
+        "call": {
+            "call_id": call.get("call_id"),
+            "from_number": call.get("from_number"),
+            "start_timestamp": call.get("start_timestamp"),
+            "duration_ms": call.get("duration_ms"),
+            "disconnection_reason": call.get("disconnection_reason"),
+            "collected_dynamic_variables": call.get("collected_dynamic_variables"),
+            "call_analysis": {
+                "call_successful": analysis.get("call_successful"),
+                "call_summary": analysis.get("call_summary"),
+                "custom_analysis_data": analysis.get("custom_analysis_data"),
+            },
+        },
+    }
+
 
 def handler(request: Request):
     raw_body = request.get_data()  # bytes — used for signature, not parsed first
@@ -68,12 +100,23 @@ def handler(request: Request):
         # Catalyst job_name rule: 1-20 chars, alphanumeric/underscore only. It's just a
         # label (the real call_id travels in params + logs), so sanitize and truncate.
         safe_id = re.sub(r"[^A-Za-z0-9_]", "_", call_id)
+
+        # Trim to the minimum fields (R5 + Catalyst's 5000-char param limit).
+        slim = _slim_payload(payload)
+        body = json.dumps(slim)
+        if len(body) > JOB_PARAM_LIMIT:
+            # Pathologically long summary — truncate it to stay under the limit.
+            summary = slim["call"]["call_analysis"].get("call_summary") or ""
+            slim["call"]["call_analysis"]["call_summary"] = summary[:3500] + "...[truncated]"
+            body = json.dumps(slim)
+            log.warning("payload_summary_truncated", call_id=call_id)
+
         job_meta = {
             "job_name": ("intake_" + safe_id)[:20],
             "jobpool_name": JOB_POOL_NAME,
             "target_type": "Function",
             "target_name": PROCESSOR_TARGET,
-            "params": {"payload": raw_body.decode("utf-8")},
+            "params": {"payload": body},
         }
         app.job_scheduling().JOB.submit_job(job_meta)
     except Exception as exc:  # do not silently drop — let Retell retry

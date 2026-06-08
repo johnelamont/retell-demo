@@ -121,7 +121,14 @@ def test_ingest_valid_enqueues_wellformed_job_meta():
     assert all(c.isalnum() or c == "_" for c in meta["job_name"])  # charset rule
     assert meta["jobpool_name"] == "intake-processor"
     assert meta["target_type"] == "Function"
-    assert json.loads(meta["params"]["payload"])["event"] == "call_analyzed"
+
+    payload_str = meta["params"]["payload"]
+    assert len(payload_str) < 5000                                # Catalyst param limit
+    slim = json.loads(payload_str)
+    assert slim["event"] == "call_analyzed"
+    assert slim["call"]["call_id"] == "call_synthetic_0001"       # kept
+    assert "to_number" not in slim["call"]                        # bulk dropped
+    assert "user_sentiment" not in slim["call"]["call_analysis"]  # bulk dropped
 
 
 # ── Processor ────────────────────────────────────────────────────
