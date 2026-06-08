@@ -27,7 +27,9 @@ falls back to structured error logs (still recoverable, less durable).
 ## 3. Environment variables
 
 Set per function in the console (see `.env.example` for the full key list):
-- **ingest:** `RETELL_WEBHOOK_SECRET`, `JOB_POOL_NAME`, `PROCESSOR_TARGET`
+- **ingest:** `RETELL_API_KEY` (**the Retell API key with the webhook badge** — this is the
+  signing secret, not a separate "webhook secret"), `RETELL_VERIFY_MAX_AGE_MS` (replay
+  window, default 5 min; set `0` to replay fixtures), `JOB_POOL_NAME`, `PROCESSOR_TARGET`
 - **processor:** `SOURCE`, `DESTINATION`, `ZOHO_*`, `ZOHO_MODULE`, `FILESTORE_FOLDER_ID`, `LOG_LEVEL`
 
 ## 4. Deploy
@@ -57,7 +59,7 @@ equivalent** — validate it on the dev project (design note §7).
 
 ```bash
 # Sign the exact bytes you will send (the 401 gate is real — no bypass):
-python test/sign_fixture.py "$RETELL_WEBHOOK_SECRET" test/fixtures/call_analyzed.json
+python test/sign_fixture.py "$RETELL_API_KEY" test/fixtures/call_analyzed.json
 
 # POST with --data-binary to preserve the signed bytes:
 curl -X POST "<deployed-ingest-url>" \

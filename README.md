@@ -119,7 +119,7 @@ Set as Catalyst environment variables, **per function** (see
 
 | Function | Key vars |
 |----------|----------|
-| Ingest | `RETELL_WEBHOOK_SECRET`, `JOB_POOL_NAME`, `PROCESSOR_TARGET` |
+| Ingest | `RETELL_API_KEY` (webhook-badged key = signing secret), `RETELL_VERIFY_MAX_AGE_MS`, `JOB_POOL_NAME`, `PROCESSOR_TARGET` |
 | Processor | `SOURCE`, `DESTINATION`, `ZOHO_CLIENT_ID/SECRET/REFRESH_TOKEN`, `ZOHO_BASE_URL`, `ZOHO_ACCOUNTS_URL`, `ZOHO_MODULE`, `FILESTORE_FOLDER_ID`, `LOG_LEVEL` |
 
 **Zoho identity field:** Zoho's record-identity API name is always `Name`. `call_id` is

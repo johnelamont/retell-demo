@@ -25,7 +25,10 @@ from webhook_retell import verify_signature
 
 log = structlog.get_logger()
 
-RETELL_WEBHOOK_SECRET = os.environ.get("RETELL_WEBHOOK_SECRET", "")
+# The signing secret is the Retell API key that carries the "webhook" badge.
+RETELL_API_KEY = os.environ.get("RETELL_API_KEY", "")
+# Replay window in ms (Retell recommends 5 min). Set 0 to disable (e.g. replaying fixtures).
+RETELL_VERIFY_MAX_AGE_MS = int(os.environ.get("RETELL_VERIFY_MAX_AGE_MS", "300000"))
 JOB_POOL_NAME = os.environ.get("JOB_POOL_NAME", "intake-processor")
 PROCESSOR_TARGET = os.environ.get("PROCESSOR_TARGET", "processor")  # function name/id
 
@@ -35,7 +38,8 @@ def handler(request: Request):
     signature = request.headers.get("x-retell-signature", "")
 
     # 1. Signature gate — synchronous, before any enqueue.
-    if not verify_signature(raw_body, signature, RETELL_WEBHOOK_SECRET):
+    if not verify_signature(raw_body, signature, RETELL_API_KEY,
+                            max_age_ms=RETELL_VERIFY_MAX_AGE_MS):
         log.warning("invalid_signature")
         return make_response("invalid signature", 401)
 

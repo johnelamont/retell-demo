@@ -124,7 +124,9 @@ Supersedes the spec's FastAPI/async stack:
   - `ingest/requirements.txt`: `zcatalyst-sdk==1.4.0`, `structlog`
   - `processor/requirements.txt`: `zcatalyst-sdk==1.4.0`, `structlog`, `requests`, `pydantic`
 - **Config = Catalyst env vars, set per function in console** (no runtime `.env`):
-  - **Ingest:** `RETELL_WEBHOOK_SECRET`, `JOB_POOL_NAME` (= `intake-processor`), `PROCESSOR_TARGET`
+  - **Ingest:** `RETELL_API_KEY` (the webhook-badged key — the signing secret),
+    `RETELL_VERIFY_MAX_AGE_MS` (replay window, default 5 min), `JOB_POOL_NAME`
+    (= `intake-processor`), `PROCESSOR_TARGET`
   - **Processor:** `SOURCE`, `DESTINATION`, `ZOHO_*`, `ZOHO_MODULE`, `FILESTORE_FOLDER_ID`, `LOG_LEVEL`
 - **structlog note:** never pass `event=` as a log kwarg — it's structlog's reserved
   message key. Use `event_type=` (caught as a real bug during the rewrite).
@@ -136,10 +138,21 @@ Supersedes the spec's FastAPI/async stack:
 Validation moves to **Ingest, synchronously, before enqueue.** Invalid signature →
 `make_response("invalid signature", 401)` returned to Retell (native Advanced I/O Flask
 response, not FastAPI `HTTPException`); nothing is queued. This makes the 401 a real
-outcome (the spec's flow
-returned 200 before validating, so its 401 could never reach the caller). HMAC-SHA256
-over **raw body bytes** is unchanged from spec §Webhook validation — only its *position*
-in the flow changes.
+outcome (the spec's flow returned 200 before validating, so its 401 could never reach the
+caller).
+
+> **Correction (spec §Webhook validation was wrong).** Retell's real scheme — verified
+> against `docs.retellai.com/features/secure-webhook` and cross-checked against the
+> official `retell-sdk`:
+> - Header is **`X-Retell-Signature: v={timestamp_ms},d={hex_digest}`** — not a bare digest.
+> - Digest = **`HMAC-SHA256(raw_body + timestamp, api_key)`** — the message is the raw body
+>   **concatenated with the timestamp**, and the **secret is the Retell API key that carries
+>   the "webhook" badge** (not a separate webhook secret).
+> - **Replay guard:** reject timestamps older than ~5 min (`RETELL_VERIFY_MAX_AGE_MS`, 0 disables).
+> - Bind to the **raw body bytes** (never re-serialize JSON).
+>
+> The spec's simple `HMAC(secret, raw_body)` compared to a bare digest can never match —
+> this was the live `401 Invalid signature`. See `functions/ingest/webhook_retell.py`.
 
 ---
 

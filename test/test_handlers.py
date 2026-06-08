@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import sys
+import time
 import types
 
 import pytest
@@ -24,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INGEST = os.path.join(ROOT, "functions", "ingest")
 PROCESSOR = os.path.join(ROOT, "functions", "processor")
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "call_analyzed.json")
-SECRET = "topsecret"
+API_KEY = "key_test_webhook_badged"
 
 
 def _raw():
@@ -33,7 +34,10 @@ def _raw():
 
 
 def _sign(body: bytes) -> str:
-    return hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+    """Build a real Retell-format header: v={ts},d={HMAC(api_key, body+ts)}."""
+    ts = str(int(time.time() * 1000))
+    digest = hmac.new(API_KEY.encode(), body + ts.encode(), hashlib.sha256).hexdigest()
+    return f"v={ts},d={digest}"
 
 
 def _install_fake_sdk(submit_sink=None, init_ok=True):
@@ -72,7 +76,7 @@ def _load(modname, path, extra_path):
 
 # ── Ingest ───────────────────────────────────────────────────────
 def _ingest_handler(submit_sink):
-    os.environ["RETELL_WEBHOOK_SECRET"] = SECRET
+    os.environ["RETELL_API_KEY"] = API_KEY
     os.environ["JOB_POOL_NAME"] = "intake-processor"
     os.environ["PROCESSOR_TARGET"] = "processor"
     _install_fake_sdk(submit_sink=submit_sink)

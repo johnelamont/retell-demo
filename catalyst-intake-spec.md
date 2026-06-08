@@ -81,6 +81,13 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
 
 ## Webhook validation (`src/webhook/retell.py`)
 
+> ⚠️ **This section's algorithm is WRONG and caused a live `401 Invalid signature`.**
+> Corrected in design note §3 and `functions/ingest/webhook_retell.py` (verified against
+> the official `retell-sdk`). Retell actually sends `X-Retell-Signature: v={ts},d={digest}`,
+> signs **`HMAC-SHA256(raw_body + timestamp, api_key)`**, and the secret is the **Retell API
+> key with the webhook badge** — not a bare-digest HMAC of just the body. The note below is
+> kept for historical context only.
+
 Header: `x-retell-signature`
 Method: HMAC-SHA256 of the raw request body using the Retell webhook secret.
 **Use the raw body bytes for validation — do not parse JSON first.**
