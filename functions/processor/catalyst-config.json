@@ -2,8 +2,7 @@
 	"deployment": {
 		"name": "processor",
 		"stack": "python_3_12",
-		"type": "job",
-		"env_variables": {}
+		"type": "job"
 	},
 	"execution": {
 		"main": "main.py"

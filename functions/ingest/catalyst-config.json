@@ -2,8 +2,7 @@
 	"deployment": {
 		"name": "ingest",
 		"stack": "python_3_12",
-		"type": "advancedio",
-		"env_variables": {}
+		"type": "advancedio"
 	},
 	"execution": {
 		"main": "main.py"

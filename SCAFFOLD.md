@@ -26,7 +26,16 @@ falls back to structured error logs (still recoverable, less durable).
 
 ## 3. Environment variables
 
-Set per function in the console (see `.env.example` for the full key list):
+Set in the **Catalyst Console, per function, after deploy** (Serverless → Functions →
+select the function → Configurations → Environment Variables). Each function has its own
+set — they are **not** shared. **No leading/trailing whitespace** in values (a stray space
+in the OAuth creds causes `invalid_client`).
+
+> ⚠️ **Do not let `catalyst-config.json` carry an `"env_variables"` key.** An
+> `"env_variables": {}` there **wipes the console-set vars on every deploy** (confirmed in
+> the zoho-file-import-app reference app). We've removed it from both configs — keep it out.
+
+Variables (see `.env.example` for the full key list):
 - **ingest:** `RETELL_API_KEY` (**the Retell API key with the webhook badge** — this is the
   signing secret, not a separate "webhook secret"), `RETELL_VERIFY_MAX_AGE_MS` (replay
   window, default 5 min; set `0` to replay fixtures), `JOB_POOL_NAME`, `PROCESSOR_TARGET`
