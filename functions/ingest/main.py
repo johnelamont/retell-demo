@@ -16,6 +16,7 @@ app.job_scheduling().JOB.submit_job(job_meta)).
 """
 import json
 import os
+import re
 
 import structlog
 import zcatalyst_sdk
@@ -64,10 +65,11 @@ def handler(request: Request):
     #    target_id (available after first deploy) — see SCAFFOLD.md.
     try:
         app = zcatalyst_sdk.initialize()
+        # Catalyst job_name rule: 1-20 chars, alphanumeric/underscore only. It's just a
+        # label (the real call_id travels in params + logs), so sanitize and truncate.
+        safe_id = re.sub(r"[^A-Za-z0-9_]", "_", call_id)
         job_meta = {
-            # Catalyst caps job_name at 1-20 chars; it's just a label (the real
-            # call_id travels in params and the logs), so truncate to fit.
-            "job_name": ("intake-" + call_id)[:20],
+            "job_name": ("intake_" + safe_id)[:20],
             "jobpool_name": JOB_POOL_NAME,
             "target_type": "Function",
             "target_name": PROCESSOR_TARGET,

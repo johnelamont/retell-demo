@@ -24,7 +24,7 @@ pytest.importorskip("flask")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INGEST = os.path.join(ROOT, "functions", "ingest")
 PROCESSOR = os.path.join(ROOT, "functions", "processor")
-FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "call_analyzed.json")
+FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "synthetic_call.json")
 API_KEY = "key_test_webhook_badged"
 
 
@@ -116,8 +116,9 @@ def test_ingest_valid_enqueues_wellformed_job_meta():
     with Flask(__name__).app_context():
         assert handler(_request(raw, _sign(raw))).status_code == 200
     meta = sink["meta"]
-    assert meta["job_name"].startswith("intake-")
-    assert 1 <= len(meta["job_name"]) <= 20      # Catalyst job_name length rule
+    assert meta["job_name"].startswith("intake_")
+    assert 1 <= len(meta["job_name"]) <= 20                       # length rule
+    assert all(c.isalnum() or c == "_" for c in meta["job_name"])  # charset rule
     assert meta["jobpool_name"] == "intake-processor"
     assert meta["target_type"] == "Function"
     assert json.loads(meta["params"]["payload"])["event"] == "call_analyzed"

@@ -42,3 +42,7 @@ Thumbs.db
 # Catalyst CLI debug logs (may contain tokens)
 *.log
 catalyst-debug.log
+
+# Local replay payloads — real call captures (PII); keep out of git
+test/fixtures/call_analyzed.json
+test/fixtures/*.local.json

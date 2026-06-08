@@ -14,7 +14,7 @@ from mapper import map_to_zoho
 from sources.retell import normalize as retell_normalize
 from sources.stub import normalize as stub_normalize
 
-FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "call_analyzed.json")
+FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "synthetic_call.json")
 
 
 def load():
@@ -64,7 +64,7 @@ def test_retell_normalize_missing_call_id_raises():
 
 def test_retell_normalize_missing_email_raises():
     payload = load()
-    del payload["call"]["call_analysis"]["custom_analysis_data"]["email"]
+    del payload["call"]["collected_dynamic_variables"]["email"]
     with pytest.raises(ValueError):
         retell_normalize(payload)
 
@@ -72,7 +72,7 @@ def test_retell_normalize_missing_email_raises():
 # ── stub normalize (lenient) ─────────────────────────────────────
 def test_stub_normalize_is_lenient():
     payload = load()
-    del payload["call"]["call_analysis"]["custom_analysis_data"]["email"]
+    del payload["call"]["collected_dynamic_variables"]["email"]
     rec = stub_normalize(payload)  # must not raise
     assert rec.source == "stub"
     assert rec.email is None

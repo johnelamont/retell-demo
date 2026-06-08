@@ -1,5 +1,6 @@
 {
   "event": "call_analyzed",
+  "event_timestamp": 1700000000000,
   "call": {
     "call_id": "call_synthetic_0001",
     "call_type": "phone_call",
@@ -11,15 +12,19 @@
     "end_timestamp": 315532980000,
     "duration_ms": 180000,
     "disconnection_reason": "user_hangup",
+    "collected_dynamic_variables": {
+      "name": "Jane Testpatient",
+      "email": "jane.test@example.com",
+      "birthday": "January 1, 1980",
+      "previous_node": "Extract Variables",
+      "current_node": "Conversation"
+    },
     "call_analysis": {
       "call_successful": true,
       "user_sentiment": "Positive",
-      "call_summary": "Caller Jane Testpatient completed intake, provided contact details and date of birth. Synthetic data only.",
-      "custom_analysis_data": {
-        "name": "Jane Testpatient",
-        "email": "jane.test@example.com",
-        "birthday": "January 1, 1980"
-      }
+      "call_summary": "Caller Jane Testpatient completed intake; provided contact details and date of birth. Synthetic data only.",
+      "custom_analysis_data": {},
+      "in_voicemail": false
     }
   }
 }

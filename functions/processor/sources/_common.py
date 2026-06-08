@@ -1,8 +1,11 @@
 """Shared extraction logic for the Retell-shaped call_analyzed payload.
 
-Retell wraps call data under "call"; the post-call analysis (LLM-extracted intake
-variables) lives under call.call_analysis.custom_analysis_data. We tolerate a flat
-shape too so synthetic stub payloads are easy to author.
+Retell wraps call data under "call". Flow-extracted intake variables (from
+Extract-Variables nodes / dynamic variables) land in `call.collected_dynamic_variables`;
+post-call-analysis custom fields land in `call.call_analysis.custom_analysis_data`. Real
+calls populate the former and often leave the latter `{}`, so we read
+collected_dynamic_variables first and fall back to custom_analysis_data. A flat shape is
+tolerated so synthetic stub payloads are easy to author.
 
 `strict=True` (retell source) raises ValueError when a required field is absent.
 `strict=False` (stub source, and the degraded fallback) builds whatever it can.
@@ -23,13 +26,22 @@ def _get_call(payload: dict) -> dict:
 def normalize_common(payload: dict, source: str, *, strict: bool) -> IntakeRecord:
     call = _get_call(payload)
     analysis = call.get("call_analysis") or {}
+    collected = call.get("collected_dynamic_variables") or {}
     custom = analysis.get("custom_analysis_data") or {}
+
+    def pick(*keys):
+        """First non-empty value across both stores (collected wins), for any of `keys`."""
+        for store in (collected, custom):
+            for key in keys:
+                if store.get(key):
+                    return store.get(key)
+        return None
 
     values = {
         "call_id": call.get("call_id") or payload.get("call_id"),
-        "name": custom.get("name"),
-        "email": custom.get("email"),
-        "phone": call.get("from_number") or custom.get("phone"),
+        "name": pick("name"),
+        "email": pick("email"),
+        "phone": call.get("from_number") or pick("phone"),
     }
 
     if strict:
@@ -54,7 +66,7 @@ def normalize_common(payload: dict, source: str, *, strict: bool) -> IntakeRecor
     return IntakeRecord(
         name=values["name"],
         email=values["email"],
-        date_of_birth=custom.get("birthday") or custom.get("date_of_birth"),
+        date_of_birth=pick("birthday", "date_of_birth"),
         phone=values["phone"],
         call_id=call_id,
         call_timestamp=call_timestamp,
