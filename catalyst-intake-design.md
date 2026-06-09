@@ -8,8 +8,10 @@
 > the **HILT, regulated-data** nature of the workload. Read this note *together with* the
 > spec and the setup runbook — anything not contradicted here still stands.
 
-**Status:** Design — approved direction, pre-build. No code written yet.
-**Date:** 2026-06-05
+**Status:** ✅ **Phase 0 built and verified end-to-end** on the `retell-demo` dev project
+(2026-06-09) — a live Retell call flowed Retell → ingest → Job Pool → processor → Zoho
+`Intake_Calls`. Proof-of-concept complete. See §7 for what was verified.
+**Date:** 2026-06-05 (design) · 2026-06-09 (Phase 0 verified)
 
 ---
 
@@ -244,6 +246,28 @@ Zoho-outage case the dead-letter exists to cover.
 most faithful test, and the only place the seam actually exists. No local pool-faking
 harness (considered, dropped). This is a *dev-loop* choice only; production behavior of
 the seam is unaffected.
+
+### ✅ Phase 0 verification (2026-06-09)
+
+A **real Retell phone call** ran the full pipeline on the `retell-demo` dev project and
+wrote a record to the Zoho `Intake_Calls` module. Verified live: signature accept,
+non-`call_analyzed` ignore, enqueue, Job Pool dispatch, real-field extraction, Zoho write,
+and dead-letter on failure (no call data lost). 22 unit/handler tests green.
+
+Platform realities the real-call testing shook out (all fixed; see §2a and git history):
+- Retell signature is `v={ts},d=HMAC-SHA256(raw_body+ts, api_key)` with the **webhook-badged
+  API key** — not a bare-body HMAC with a separate secret.
+- Real intake fields live in `call.collected_dynamic_variables`, **not**
+  `call_analysis.custom_analysis_data` (empty on real calls).
+- Catalyst `job_name`: 1–20 chars, alphanumeric/underscore only.
+- Catalyst job param value cap: **5000 chars** → ingest ships a slim payload (also R5).
+- `catalyst-config.json` `"env_variables": {}` **wipes** console-set env vars on deploy.
+- Zoho Date/Time rejects microseconds; surface Zoho's response body on 4xx to diagnose.
+
+**Open (non-blocking, deferred):** add `ZohoCRM.coql.READ` scope to restore the COQL
+idempotency pre-check (unique constraint covers dedup until then); set `FILESTORE_FOLDER_ID`
+for durable dead-letter; Job Pool concurrency tuning (§8.2). Everything else is Phase 1 (§7
+"out of scope") and the R6 PHI/BAA checkpoint before any real patient data.
 
 ---
 
