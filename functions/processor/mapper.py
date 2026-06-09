@@ -25,6 +25,7 @@ def map_to_zoho(record: IntakeRecord) -> dict:
         "Status": record.status,
     }
     if record.call_timestamp is not None:
-        data["Call_Timestamp"] = record.call_timestamp.isoformat()
+        # Zoho Date/Time wants ISO 8601 with offset and NO microseconds.
+        data["Call_Timestamp"] = record.call_timestamp.replace(microsecond=0).isoformat()
 
     return {k: v for k, v in data.items() if v is not None}
