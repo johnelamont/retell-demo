@@ -26,7 +26,9 @@ def write(record: IntakeRecord) -> dict:
         json=payload,
         timeout=20,
     )
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        # Surface Zoho's error body (INVALID_TOKEN / OAUTH_SCOPE_MISMATCH / field errors).
+        raise RuntimeError(f"Zoho write {resp.status_code}: {resp.text}")
     result = resp.json()["data"][0]
     code = result.get("code")
 

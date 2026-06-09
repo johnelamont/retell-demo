@@ -52,5 +52,7 @@ def coql_query(query: str) -> list:
     )
     if resp.status_code == 204:  # Zoho returns 204 (no content) for an empty result
         return []
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        # Surface Zoho's error body (code: INVALID_TOKEN / OAUTH_SCOPE_MISMATCH / ...).
+        raise RuntimeError(f"COQL {resp.status_code}: {resp.text}")
     return resp.json().get("data", [])
